@@ -1,0 +1,474 @@
+pub mod error;
+pub mod parser;
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Debug;
+use std::sync::Arc;
+use aws_config::SdkConfig;
+use aws_sdk_dynamodb::Client;
+use aws_sdk_dynamodb::operation::get_item::GetItemError;
+use aws_sdk_dynamodb::operation::query::QueryError;
+use aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError;
+use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem, Update};
+use futures::future::try_join_all;
+use itertools::Itertools;
+use time::OffsetDateTime;
+use crate::prelude::*;
+
+pub mod prelude {
+    pub use super::error::prelude::*;
+    pub use super::parser::prelude::*;
+    pub use super::DynamoDbModelClient;
+}
+
+use prelude::*;
+
+const ENTITY_CHANGE_LOG: &str = "change_log";
+const ENTITY_UPDATED_AT: &str = "entity_updated_at";
+
+/// Helper library for dealing with creating and access of entities in DynamoDB
+pub struct DynamoDbModelClient {
+    ddb: Arc<Client>,
+    table_name: String,
+    change_log_table_name: String,
+}
+
+impl DynamoDbModelClient {
+    pub fn new(
+        ddb: &Arc<Client>,
+        table_name: impl Into<String> + Sized,
+        change_log_table_name: impl Into<String> + Sized,
+    ) -> DynamoDbModelClient {
+        Self {
+            ddb: ddb.clone(),
+            table_name: table_name.into(),
+            change_log_table_name: change_log_table_name.into(),
+        }
+    }
+
+    // TODO: Not sure why this is showing up as dead since it's being used.
+    #[allow(dead_code)]
+    pub fn table_name(&self) -> &str {
+        self.table_name.as_str()
+    }
+
+    fn change_log_pk<I, E>(id: &I) -> String
+    where
+        I: EntityId<E> + Clone + Debug,
+        E: Entity<I>,
+    {
+        format!(
+            "{}:{}/{}",
+            ENTITY_CHANGE_LOG,
+            id.primary_key().fq_key(),
+            id.search_key().fq_key()
+        )
+    }
+
+    fn change_log_put_request<I, E>(&self, id: &I, entity: &E) -> TransactWriteItem
+    where
+        I: EntityId<E> + Clone + Debug,
+        E: Entity<I>,
+    {
+        // TODO: The colon needs to be changed to a different character.
+        // https://trello.com/c/R74yWMtg
+        let change_log_pk = Self::change_log_pk(id);
+
+        // Ideally, only the difference between the old and new version of the entity would be
+        // stored. This would require an additional get of the entity before creating the
+        // transaction.
+        let mut serialized_change_log = E::serialize(&entity);
+        serialized_change_log.insert(
+            ENTITY_UPDATED_AT.into(),
+            AttributeValue::N(OffsetDateTime::now_utc().unix_timestamp().to_string()),
+        );
+        // This is no longer needed.
+        serialized_change_log.remove(SEARCH_KEY);
+        let version_value = serialized_change_log.remove(ENTITY_VERSION_KEY).unwrap();
+
+        let condition_expression = format!(
+            "attribute_not_exists({}) AND attribute_not_exists({})",
+            PRIMARY_KEY, ENTITY_VERSION_KEY
+        );
+        let put_item = Put::builder()
+            .table_name(self.change_log_table_name.clone())
+            .set_item(Some(serialized_change_log))
+            .item(PRIMARY_KEY, AttributeValue::S(change_log_pk.to_string()))
+            .item(ENTITY_VERSION_KEY, version_value)
+            .condition_expression(condition_expression)
+            .build()
+            .unwrap();
+        TransactWriteItem::builder().put(put_item).build()
+    }
+
+    // I don't like the new id having to be passed in like this, but id generation can get
+    // pretty specific. Will work on generalizing this after the first iteration.
+    pub async fn create<I, E>(
+        &self,
+        new_id: &I,
+        entity: &E,
+    ) -> Result<EntityAndId<I, E>, CreateEntityError>
+    where
+        I: EntityId<E> + Clone + Debug,
+        E: Entity<I>,
+    {
+        log::debug!("Create id: {:?}", new_id);
+
+        let serialized = E::serialize(&entity);
+        log::debug!("Serialized entity: {:?}", serialized);
+        let (pk_col, pk_val) = new_id.primary_key().into();
+        let (sk_col, sk_val) = new_id.search_key().into();
+        log::debug!("PK: col: {:?}, val: {:?}", pk_col, pk_val);
+        log::debug!("SK: col: {:?}, val: {:?}", sk_col, sk_val);
+
+        let mut transact_write_items = vec![];
+
+        let primary_record_put = TransactWriteItem::builder()
+            .put(
+                Put::builder()
+                    .table_name(self.table_name.clone())
+                    .set_item(Some(serialized))
+                    .item(pk_col.clone(), pk_val)
+                    .item(sk_col.clone(), sk_val)
+                    .condition_expression(format!(
+                        "attribute_not_exists({}) AND attribute_not_exists({})",
+                        pk_col, sk_col
+                    ))
+                    .build()
+                    .unwrap(),
+            )
+            .build();
+        transact_write_items.push(primary_record_put);
+
+        if E::is_auditable() {
+            transact_write_items.push(self.change_log_put_request(new_id, entity));
+        }
+
+        log::debug!("Request: {:?}", transact_write_items);
+        let response = self
+            .ddb
+            .transact_write_items()
+            .set_transact_items(Some(transact_write_items))
+            .send()
+            .await;
+        // TODO: Surely there's a better way to handle this.
+        if let Err(err) = response {
+            let service_err = err.into_service_error();
+            return if let TransactWriteItemsError::TransactionCanceledException(_) = &service_err {
+                Err(CreateEntityError::EntityAlreadyExists)
+            } else {
+                Err(CreateEntityError::CreationFailure(service_err).into())
+            };
+        }
+        // response is Ok.
+        match self.get(new_id).await {
+            Ok(Some(entity)) => Ok(entity),
+            Ok(None) => Err(CreateEntityError::EntityMissingAfterCreate),
+            Err(err) => Err(CreateEntityError::GetFailedAfterCreate(err)),
+        }
+    }
+
+    pub async fn get<I, E, Q>(&self, id: &Q) -> Result<Option<EntityAndId<I, E>>, GetEntityError>
+    where
+        I: EntityId<E> + Clone,
+        E: Entity<I>,
+        Q: EntityId<E> + Debug,
+    {
+        Ok(match self.get_item_attributes(id).await? {
+            Some(entity_attribute_values) => {
+                let result_parser = DynamoDbQueryResultParser::new(entity_attribute_values);
+                // TODO: Need to figure out how to set the version here. Pass it to deserilaize?
+                Some(E::deserialize(result_parser)?)
+            }
+            None => None,
+        })
+    }
+
+    async fn get_item_attributes<I, E, Q>(
+        &self,
+        id: &Q,
+    ) -> Result<Option<EntityAttributeValues>, GetEntityError>
+    where
+        I: EntityId<E> + Clone,
+        E: Entity<I>,
+        Q: EntityId<E> + Debug,
+    {
+        let (pk_col, pk_val) = id.primary_key().into();
+        let (sk_col, sk_val) = id.search_key().into();
+
+        log::debug!("Get Id: {:?}", id);
+        match self
+            .ddb
+            .get_item()
+            .table_name(self.table_name.clone())
+            .key(pk_col, pk_val)
+            .key(sk_col, sk_val)
+            .send()
+            .await
+        {
+            Ok(result) => {
+                // Assuming that this will always return attributes when the operation succeeds
+                Ok(match result.item {
+                    Some(item) => {
+                        log::debug!("Found item: {:?}", item);
+                        Some(item)
+                    }
+                    None => None,
+                })
+            }
+            Err(err) => Err(GetEntityError::GetItemFailure(err.into_service_error()).into()),
+        }
+    }
+
+    pub async fn batch_get<I, E, Q>(
+        &self,
+        ids: &HashSet<Q>,
+    ) -> Result<Vec<EntityAndId<I, E>>, GetEntityError>
+    where
+        I: EntityId<E> + Clone,
+        E: Entity<I>,
+        Q: EntityId<E> + Debug,
+    {
+        // TODO: Use an actual DynamoDb batch get instead of multiple, individual gets.
+        let requests = ids.into_iter().map(|id| self.get(id)).collect::<Vec<_>>();
+        Ok(try_join_all(requests)
+            .await?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>())
+    }
+
+    // TODO: Pagination
+    // If user records are something like this:
+    // * pk: user, sk: user:ID
+    // This would need to list users based on something like:
+    // * pk: user, sk: starts with "user:",
+    // With that same user setup, if expenses are setup like:
+    // * pk: expense:ID, sk: expense:ID, owner_id: user:id.
+    // To list expenses for a user, you'd want something like.
+    // * owner_id: user:id, pk: starts with "expense:"
+    // TODO: Stream the results instead of returning them all?
+    // TODO: Pass back a "next page" token.
+    // TODO: Allow batch listing? This may add more complexity than it will be worth.
+    /// List E records which match the provided query, Q.
+    pub async fn list<I, E, Q>(&self, query: Q) -> Result<Vec<EntityAndId<I, E>>, ListEntitiesError>
+    where
+        I: EntityId<E> + Clone,
+        E: Entity<I>,
+        Q: EntityQuery<E>,
+    {
+        let (pk_col, pk_val) = query.primary_key().into();
+        let sk_col = query.search_key().column_name();
+        let key_condition_expression = format!("{} = :pk AND begins_with({}, :sk)", pk_col, sk_col);
+        log::debug!("PK col: {:?}", pk_col);
+        log::debug!("PK val: {:?}", pk_val);
+        log::debug!("SK col: {:?}", sk_col);
+        log::debug!("SK val: {}", query.search_key().fq_key());
+        log::debug!("Key condition expression: {}", key_condition_expression);
+        let mut request = self
+            .ddb
+            .query()
+            .table_name(self.table_name.clone())
+            .key_condition_expression(key_condition_expression)
+            .expression_attribute_values(":pk", pk_val)
+            .expression_attribute_values(":sk", AttributeValue::S(query.search_key().fq_key()));
+
+        if let Some(index_name) = query.index_name() {
+            request = request.index_name(index_name);
+            log::debug!("Index name: {}", index_name);
+        }
+
+        if let Some(filter) = query.filter() {
+            log::debug!("Filter expression: {:?}", filter.expression);
+            request = request.filter_expression(filter.expression);
+            for attribute_value in filter.attribute_values {
+                log::debug!(
+                    "Filter attribute: {:?}, and value: {:?}",
+                    attribute_value.0,
+                    attribute_value.1
+                );
+                request = request.expression_attribute_values(attribute_value.0, attribute_value.1);
+            }
+        }
+
+        match request.send().await {
+            Ok(result) => {
+                if result.count == 0 {
+                    Ok(vec![])
+                } else {
+                    // TODO: Pagination.
+                    // let last_evaluated_key = result.last_evaluated_key;
+                    let items = result.items.unwrap();
+                    log::debug!("Found items: {:?}", items);
+
+                    let entities = items
+                        .into_iter()
+                        .map(DynamoDbQueryResultParser::new)
+                        // TODO: Need to do something better than pass the version as an argument to deserialize?
+                        .map(E::deserialize)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(entities)
+                }
+            }
+            Err(err) => {
+                log::error!("ListError: {:?}", err);
+                Err(ListEntitiesError::ListError(
+                    err.into_service_error().into(),
+                ))
+            }
+        }
+    }
+
+    // TODO: Update tests to include this.
+    pub async fn list_entity_history<I, E>(
+        &self,
+        id: &I,
+    ) -> Result<Vec<EntityAttributeValues>, ListEntityHistoryError>
+    where
+        I: EntityId<E> + Clone + Debug,
+        E: Entity<I>,
+    {
+        let key_condition_expression = format!("{} = :pk", PRIMARY_KEY);
+        // TODO: Pagination.
+        match self
+            .ddb
+            .query()
+            .table_name(self.change_log_table_name.clone())
+            .key_condition_expression(key_condition_expression)
+            .expression_attribute_values(":pk", AttributeValue::S(Self::change_log_pk(id)))
+            // Get items in reverse order.
+            .scan_index_forward(false)
+            .send()
+            .await
+        {
+            Ok(result) => match result.items {
+                Some(items) => Ok(items),
+                None => Ok(vec![]),
+            },
+            Err(err) => Err(err.into_service_error().into()),
+        }
+    }
+
+    pub async fn update<I, E>(
+        &self,
+        id: &I,
+        entity: &E,
+    ) -> Result<EntityAndId<I, E>, UpdateEntityError>
+    where
+        I: EntityId<E> + Clone + Debug,
+        E: Entity<I>,
+    {
+        let (pk_col, pk_val) = id.primary_key().into();
+        let (sk_col, sk_val) = id.search_key().into();
+
+        let serialized = E::serialize(&entity);
+        // TODO: If auditable, capture diff between existing and new.
+        let update_expression = serialized
+            .iter()
+            .map(|(key, _)| format!("{} = :{}", key, key))
+            .join(", ");
+        // The attribute_not_exists part is for backward compatibility, when the entity's version
+        // has not yet been stored (i.e. was created before versioning existed). If we delete all
+        // data and start from scratch, or entity versions are written for all entities in the DB,
+        // then that part can be removed.
+        let condition_expression = format!(
+            "attribute_exists({}) AND attribute_exists({}) AND (entity_version = :original_entity_version OR attribute_not_exists({}))",
+            pk_col, sk_col,
+            ENTITY_VERSION_KEY,
+        );
+        let mut expression_attribute_values = serialized
+            .into_iter()
+            .map(|(key, value)| (format!(":{}", key), value))
+            .collect::<HashMap<_, _>>();
+        expression_attribute_values.insert(
+            ":original_entity_version".to_string(),
+            AttributeValue::N(entity.version().to_string()),
+        );
+        log::debug!("Update expression: {}", update_expression);
+        log::debug!(
+            "Update expression attribute values: {:?}",
+            expression_attribute_values
+        );
+        let update_item = Update::builder()
+            .table_name(self.table_name.clone())
+            .key(pk_col.clone(), pk_val)
+            .key(sk_col.clone(), sk_val)
+            .update_expression(format!("SET {}", update_expression))
+            .set_expression_attribute_values(Some(expression_attribute_values))
+            .condition_expression(condition_expression)
+            .build()
+            .unwrap();
+        log::debug!("Update keys: {:?}", update_item.key);
+
+        let mut transact_write_items = vec![];
+        transact_write_items.push(TransactWriteItem::builder().update(update_item).build());
+
+        if E::is_auditable() {
+            transact_write_items.push(self.change_log_put_request(id, entity));
+        }
+
+        match self
+            .ddb
+            .transact_write_items()
+            .set_transact_items(Some(transact_write_items))
+            .send()
+            .await
+        {
+            Ok(_) => match self.get(id).await {
+                Ok(result) => Ok(result.unwrap()),
+                Err(err) => Err(err.into()),
+            },
+            Err(err) => match err.into_service_error() {
+                TransactWriteItemsError::TransactionCanceledException(_) => {
+                    Err(UpdateEntityError::ConditionalCheckFailed)
+                }
+                // This is a catch-all. It may be worthwhile to break these out further at some point.
+                err => Err(UpdateEntityError::UpdateFailure(err).into()),
+            },
+        }
+    }
+
+    pub async fn delete<I, E>(&self, id: &I) -> Result<(), DeleteEntityError>
+    where
+    // E: SerializableEntity<E> + DeserializableEntity<I, E>,
+        I: EntityId<E> + Clone,
+    {
+        let (pk_col, pk_val) = id.primary_key().into();
+        let (sk_col, sk_val) = id.search_key().into();
+
+        let delete_item = Delete::builder()
+            .table_name(self.table_name.clone())
+            .key(pk_col.clone(), pk_val)
+            .key(sk_col.clone(), sk_val)
+            .condition_expression(format!(
+                "attribute_exists({}) AND attribute_exists({})",
+                pk_col, sk_col
+            ))
+            .build()
+            .unwrap();
+        let write_item = TransactWriteItem::builder().delete(delete_item).build();
+        let response = self
+            .ddb
+            .transact_write_items()
+            .transact_items(write_item)
+            .send()
+            .await;
+        if let Err(err) = response {
+            let service_err = err.into_service_error();
+            if let TransactWriteItemsError::TransactionCanceledException(_) = &service_err {
+                return Err(DeleteEntityError::NoSuchEntity);
+            } else {
+                return Err(DeleteEntityError::DeleteFailure(service_err).into());
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn aws_config_for_local_stack() -> SdkConfig {
+        aws_config::load_from_env()
+            .await
+            .to_builder()
+            .endpoint_url("http://localhost:4566")
+            .build()
+    }
+}
