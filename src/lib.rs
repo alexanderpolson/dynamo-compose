@@ -1,3 +1,5 @@
+pub mod error;
+
 use aws_config::SdkConfig;
 use aws_sdk_dynamodb::operation::get_item::GetItemError;
 use aws_sdk_dynamodb::operation::query::QueryError;
@@ -15,6 +17,34 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use serde::Serialize;
 use crate::DynamoDbQueryResultParserError::{IncorrectTypeForKey, NoValueForKey};
+
+pub mod prelude {
+    pub use super::PRIMARY_KEY;
+    pub use super::SEARCH_KEY;
+    pub use super::ENTITY_INITIAL_VERSION;
+    pub use super::ENTITY_VERSION_KEY;
+    pub use super::EntityAttributeValues;
+    pub use super::DynamoDbQueryResultParser;
+    pub use super::Entity;
+    pub use super::EntityKey;
+    pub use super::EntityId;
+    pub use super::EntityAndId;
+    pub use super::EntityVersion;
+    pub use super::QueryFilter;
+    pub use super::EntityQuery;
+    pub use super::DynamoDbModelClient;
+
+    pub use super::error::prelude::*;
+    pub use super::EntityParseError;
+    pub use super::DynamoDbQueryResultParserError;
+
+    pub use super::CreateEntityError;
+    pub use super::GetEntityError;
+    pub use super::DeleteEntityError;
+    pub use super::ListEntitiesError;
+    pub use super::ListEntityHistoryError;
+    pub use super::UpdateEntityError;
+}
 
 pub const PRIMARY_KEY: &str = "pk";
 pub const SEARCH_KEY: &str = "sk";
