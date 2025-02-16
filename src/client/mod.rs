@@ -1,17 +1,17 @@
 pub mod error;
 pub mod parser;
 
+use crate::prelude::*;
+use aws_config::SdkConfig;
+use aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError;
+use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem, Update};
+use aws_sdk_dynamodb::Client;
+use futures::future::try_join_all;
+use itertools::Itertools;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::sync::Arc;
-use aws_config::SdkConfig;
-use aws_sdk_dynamodb::Client;
-use aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError;
-use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem, Update};
-use futures::future::try_join_all;
-use itertools::Itertools;
 use time::OffsetDateTime;
-use crate::prelude::*;
 
 pub mod prelude {
     pub use super::error::prelude::*;
@@ -428,7 +428,7 @@ impl DynamoDbModelClient {
 
     pub async fn delete<I, E>(&self, id: &I) -> Result<(), DeleteEntityError>
     where
-    // E: SerializableEntity<E> + DeserializableEntity<I, E>,
+        // E: SerializableEntity<E> + DeserializableEntity<I, E>,
         I: EntityId<E> + Clone,
     {
         let (pk_col, pk_val) = id.primary_key().into();

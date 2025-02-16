@@ -1,9 +1,11 @@
 pub mod error;
 
+use crate::{
+    EntityAttributeValues, EntityKey, EntityVersion, ENTITY_INITIAL_VERSION, ENTITY_VERSION_KEY,
+};
+use prelude::*;
 use std::str::FromStr;
 use time::OffsetDateTime;
-use crate::{EntityAttributeValues, EntityKey, EntityVersion, ENTITY_INITIAL_VERSION, ENTITY_VERSION_KEY};
-use prelude::*;
 
 pub mod prelude {
     pub use super::error::prelude::*;
@@ -19,7 +21,6 @@ pub struct DynamoDbQueryResultParser {
 }
 
 impl DynamoDbQueryResultParser {
-
     pub fn new(item: EntityAttributeValues) -> Self {
         Self { item }
     }

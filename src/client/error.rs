@@ -1,13 +1,13 @@
+use crate::client::parser::error::prelude::*;
 use aws_sdk_dynamodb::operation::get_item::GetItemError;
 use aws_sdk_dynamodb::operation::query::QueryError;
 use aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError;
 use thiserror::Error;
-use crate::client::parser::error::prelude::*;
 
 pub mod prelude {
     pub use super::CreateEntityError;
-    pub use super::GetEntityError;
     pub use super::DeleteEntityError;
+    pub use super::GetEntityError;
     pub use super::ListEntitiesError;
     pub use super::ListEntityHistoryError;
     pub use super::UpdateEntityError;

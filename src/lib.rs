@@ -1,29 +1,28 @@
-
 pub mod client;
 
 use aws_sdk_dynamodb::types::AttributeValue;
+use prelude::*;
 use regex::Regex;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::sync::OnceLock;
 use thiserror::Error;
-use serde::Serialize;
-use prelude::*;
 
 pub mod prelude {
     pub use super::client::prelude::*;
-    pub use super::PRIMARY_KEY;
-    pub use super::SEARCH_KEY;
-    pub use super::ENTITY_INITIAL_VERSION;
-    pub use super::ENTITY_VERSION_KEY;
-    pub use super::EntityAttributeValues;
     pub use super::Entity;
-    pub use super::EntityKey;
-    pub use super::EntityId;
     pub use super::EntityAndId;
+    pub use super::EntityAttributeValues;
+    pub use super::EntityId;
+    pub use super::EntityKey;
+    pub use super::EntityQuery;
     pub use super::EntityVersion;
     pub use super::QueryFilter;
-    pub use super::EntityQuery;
+    pub use super::ENTITY_INITIAL_VERSION;
+    pub use super::ENTITY_VERSION_KEY;
+    pub use super::PRIMARY_KEY;
+    pub use super::SEARCH_KEY;
 
     pub use super::EntityParseError;
 }
@@ -47,8 +46,6 @@ pub enum EntityParseError {
         actual: String,
     },
 }
-
-
 
 #[derive(Clone, Debug)]
 pub struct EntityKey {
@@ -252,7 +249,6 @@ where
         EntityAndId::new(value.0, value.1)
     }
 }
-
 
 #[cfg(test)]
 pub mod tests {
@@ -765,7 +761,7 @@ pub mod tests {
                     "Expected value to be present for key {}.",
                     test_model_keys::NAME.to_string()
                 )
-                    .as_str(),
+                .as_str(),
             )
             .as_s()
             .unwrap();
