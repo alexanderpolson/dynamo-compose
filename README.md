@@ -1,12 +1,17 @@
 # Overview
 This crate is a layer on top of the AWS DynamoDb SDK that makes it easier to deal with entity storage and retrieval.
 
+# Testing
+* Unit tests
+  * `cargo test`
+* Integration Tests
+  * `localstack start` (in a separate terminal)
+  * `cd integration-tests`
+  * `cargo test`
+
 ## Other potential names
 * dynamo-compose
-* dynamo-assemble
 * dynamo-forge
-* dynamo-concoct
-* dynamo-devise
 
 # Features
 * Supports general CRUD operations
