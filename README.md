@@ -9,15 +9,11 @@ This crate is a layer on top of the AWS DynamoDb SDK that makes it easier to dea
   * `cd integration-tests`
   * `cargo test`
 
-## Other potential names
-* dynamo-compose
-* dynamo-forge
-
 # Features
 * Supports general CRUD operations
 * Automatic entity versioning, which ensures consistency of writes.
-* Use of transactions for versioning and change logs
 * Optional change log for each entity.
+* Use of transactions for versioning and change logs
 
 ## Planned
 * Pagination of results.
