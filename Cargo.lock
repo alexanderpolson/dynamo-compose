@@ -659,7 +659,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dynamo-construct"
+name = "dynamo-compose"
 version = "0.1.0"
 dependencies = [
  "async-std",
