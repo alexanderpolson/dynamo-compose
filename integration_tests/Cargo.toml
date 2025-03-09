@@ -5,6 +5,6 @@ edition = "2021"
 
 [dependencies]
 aws-sdk-dynamodb = "1.43.0"
-dynamo-construct = { path = "../" }
+dynamo-compose = { path = "../" }
 tokio = { version = "1.43.0", features = ["rt", "macros"] }
 uuid = { version = "1.8.0", features = ["v4"] }

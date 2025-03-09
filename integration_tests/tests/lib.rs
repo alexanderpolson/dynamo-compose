@@ -1,8 +1,8 @@
 #[cfg(test)]
 pub mod tests {
 
-    use dynamo_construct::prelude::*;
-    use dynamo_construct::testing::prelude::*;
+    use dynamo_compose::prelude::*;
+    use dynamo_compose::testing::prelude::*;
     use aws_sdk_dynamodb::types::{
         AttributeValue
     };
