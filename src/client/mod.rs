@@ -20,6 +20,7 @@ pub mod prelude {
 }
 
 use prelude::*;
+use crate::ENTITY_KEY_SEPARATOR;
 
 const ENTITY_CHANGE_LOG: &str = "change_log";
 const ENTITY_UPDATED_AT: &str = "entity_updated_at";
@@ -56,8 +57,9 @@ impl DynamoDbModelClient {
         E: Entity<I>,
     {
         format!(
-            "{}:{}/{}",
+            "{}{}{}/{}",
             ENTITY_CHANGE_LOG,
+            ENTITY_KEY_SEPARATOR,
             id.primary_key().fq_key(),
             id.search_key().fq_key()
         )
@@ -68,8 +70,6 @@ impl DynamoDbModelClient {
         I: EntityId<E> + Clone + Debug,
         E: Entity<I>,
     {
-        // TODO: The colon needs to be changed to a different character.
-        // https://trello.com/c/R74yWMtg
         let change_log_pk = Self::change_log_pk(id);
 
         // Ideally, only the difference between the old and new version of the entity would be
