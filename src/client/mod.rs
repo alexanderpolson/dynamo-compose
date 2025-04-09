@@ -10,6 +10,7 @@ use futures::future::try_join_all;
 use itertools::Itertools;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
+use std::marker::PhantomData;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
@@ -30,6 +31,56 @@ pub struct DynamoDbModelClient {
     ddb: Arc<Client>,
     table_name: String,
     change_log_table_name: String,
+}
+
+#[derive(Debug)]
+pub struct ListEntitiesRequest<I, E, Q>
+where
+    I: EntityId<E> + Clone,
+    E: Entity<I>,
+    Q: EntityQuery<E>,
+{
+    i: PhantomData<I>,
+    e: PhantomData<E>,
+    // TODO: Include next item token.
+    query: Q,
+}
+
+impl<I, E, Q> ListEntitiesRequest<I, E, Q>
+where
+    I: EntityId<E> + Clone,
+    E: Entity<I>,
+    Q: EntityQuery<E>,
+{
+    pub fn new(query: Q) -> Self {
+        Self {
+            i: PhantomData::default(),
+            e: PhantomData::default(),
+            query,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ListEntitiesResponse<I, E>
+where
+    I: EntityId<E> + Clone,
+    E: Entity<I>,
+{
+    pub entities: Vec<EntityAndId<I, E>>
+    // TODO: Include last item token.
+}
+
+impl<I, E> ListEntitiesResponse<I, E>
+where
+    I: EntityId<E> + Clone,
+    E: Entity<I>,
+{
+    pub fn new(entities: Vec<EntityAndId<I, E>>) -> Self {
+        Self {
+            entities
+        }
+    }
 }
 
 impl DynamoDbModelClient {
@@ -249,52 +300,51 @@ impl DynamoDbModelClient {
     // TODO: Pass back a "next page" token.
     // TODO: Allow batch listing? This may add more complexity than it will be worth.
     /// List E records which match the provided query, Q.
-    pub async fn list<I, E, Q>(&self, query: Q) -> Result<Vec<EntityAndId<I, E>>, ListEntitiesError>
+    pub async fn list<I, E, Q>(&self, request: ListEntitiesRequest<I, E, Q>) -> Result<ListEntitiesResponse<I, E>, ListEntitiesError>
     where
         I: EntityId<E> + Clone,
         E: Entity<I>,
         Q: EntityQuery<E>,
     {
-        let (pk_col, pk_val) = query.primary_key().into();
-        let sk_col = query.search_key().column_name();
+        let (pk_col, pk_val) = request.query.primary_key().into();
+        let sk_col = request.query.search_key().column_name();
         let key_condition_expression = format!("{} = :pk AND begins_with({}, :sk)", pk_col, sk_col);
         log::debug!("PK col: {:?}", pk_col);
         log::debug!("PK val: {:?}", pk_val);
         log::debug!("SK col: {:?}", sk_col);
-        log::debug!("SK val: {}", query.search_key().fq_key());
+        log::debug!("SK val: {}", request.query.search_key().fq_key());
         log::debug!("Key condition expression: {}", key_condition_expression);
-        let mut request = self
+        let mut ddb_request = self
             .ddb
             .query()
             .table_name(self.table_name.clone())
             .key_condition_expression(key_condition_expression)
             .expression_attribute_values(":pk", pk_val)
-            .expression_attribute_values(":sk", AttributeValue::S(query.search_key().fq_key()));
+            .expression_attribute_values(":sk", AttributeValue::S(request.query.search_key().fq_key()));
 
-        if let Some(index_name) = query.index_name() {
-            request = request.index_name(index_name);
+        if let Some(index_name) = request.query.index_name() {
+            ddb_request = ddb_request.index_name(index_name);
             log::debug!("Index name: {}", index_name);
         }
 
-        if let Some(filter) = query.filter() {
+        if let Some(filter) = request.query.filter() {
             log::debug!("Filter expression: {:?}", filter.expression);
-            request = request.filter_expression(filter.expression);
+            ddb_request = ddb_request.filter_expression(filter.expression);
             for attribute_value in filter.attribute_values {
                 log::debug!(
                     "Filter attribute: {:?}, and value: {:?}",
                     attribute_value.0,
                     attribute_value.1
                 );
-                request = request.expression_attribute_values(attribute_value.0, attribute_value.1);
+                ddb_request = ddb_request.expression_attribute_values(attribute_value.0, attribute_value.1);
             }
         }
 
-        match request.send().await {
+        match ddb_request.send().await {
             Ok(result) => {
                 if result.count == 0 {
-                    Ok(vec![])
+                    Ok(ListEntitiesResponse::new(vec![]))
                 } else {
-                    // TODO: Pagination.
                     // let last_evaluated_key = result.last_evaluated_key;
                     let items = result.items.unwrap();
                     log::debug!("Found items: {:?}", items);
@@ -305,7 +355,7 @@ impl DynamoDbModelClient {
                         // TODO: Need to do something better than pass the version as an argument to deserialize?
                         .map(E::deserialize)
                         .collect::<Result<Vec<_>, _>>()?;
-                    Ok(entities)
+                    Ok(ListEntitiesResponse::new(entities))
                 }
             }
             Err(err) => {
