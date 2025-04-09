@@ -144,6 +144,7 @@ pub trait EntityId<E>: Clone {
     fn search_key(&self) -> EntityKey;
 }
 
+#[derive(Debug)]
 pub struct QueryFilter {
     expression: String,
     attribute_values: EntityAttributeValues,
