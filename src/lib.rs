@@ -139,9 +139,21 @@ impl Into<(String, AttributeValue)> for EntityKey {
 }
 
 // This can't be used for both single gets and multiple queries because gets don't take an index.
-pub trait EntityId<E>: Clone {
+pub trait EntityId<E>: Clone + Debug
+where E: Entity<Self>
+{
     fn primary_key(&self) -> EntityKey;
     fn search_key(&self) -> EntityKey;
+
+    /// Serialize this EntityId into Dynamo DB AttributeValues for persistence into the database.
+    // TODO: This can probably be eliminated with the use of macros.
+    fn serialize(_: &Self) -> EntityAttributeValues;
+
+    /// Deserialize Dynamo DB AttributeValues into an instance of this EntityId.
+    fn deserialize(
+        parser: DynamoDbQueryResultParser,
+        // This returns the id and entity because it's used for both get and list operations.
+    ) -> Result<Self, DynamoDbQueryResultParserError>;
 }
 
 #[derive(Debug)]
@@ -217,6 +229,7 @@ where
 pub struct EntityAndId<I, E>
 where
     I: EntityId<E>,
+    E: Entity<I>,
 {
     id: I,
     entity: E,

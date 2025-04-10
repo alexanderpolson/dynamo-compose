@@ -40,10 +40,9 @@ where
     E: Entity<I>,
     Q: EntityQuery<E>,
 {
-    i: PhantomData<I>,
     e: PhantomData<E>,
-    // TODO: Include next item token.
     query: Q,
+    last_entity_id: Option<I>,
 }
 
 impl<I, E, Q> ListEntitiesRequest<I, E, Q>
@@ -52,11 +51,11 @@ where
     E: Entity<I>,
     Q: EntityQuery<E>,
 {
-    pub fn new(query: Q) -> Self {
+    pub fn new(query: Q, last_entity_id: Option<I>) -> Self {
         Self {
-            i: PhantomData::default(),
             e: PhantomData::default(),
             query,
+            last_entity_id,
         }
     }
 }
@@ -67,8 +66,8 @@ where
     I: EntityId<E> + Clone,
     E: Entity<I>,
 {
-    pub entities: Vec<EntityAndId<I, E>>
-    // TODO: Include last item token.
+    pub entities: Vec<EntityAndId<I, E>>,
+    pub last_entity_id: Option<I>,
 }
 
 impl<I, E> ListEntitiesResponse<I, E>
@@ -76,9 +75,10 @@ where
     I: EntityId<E> + Clone,
     E: Entity<I>,
 {
-    pub fn new(entities: Vec<EntityAndId<I, E>>) -> Self {
+    pub fn new(entities: Vec<EntityAndId<I, E>>, last_entity_id: Option<I>) -> Self {
         Self {
-            entities
+            entities,
+            last_entity_id,
         }
     }
 }
@@ -104,7 +104,7 @@ impl DynamoDbModelClient {
 
     fn change_log_pk<I, E>(id: &I) -> String
     where
-        I: EntityId<E> + Clone + Debug,
+        I: EntityId<E>,
         E: Entity<I>,
     {
         format!(
@@ -118,7 +118,7 @@ impl DynamoDbModelClient {
 
     fn change_log_put_request<I, E>(&self, id: &I, entity: &E) -> TransactWriteItem
     where
-        I: EntityId<E> + Clone + Debug,
+        I: EntityId<E>,
         E: Entity<I>,
     {
         let change_log_pk = Self::change_log_pk(id);
@@ -158,7 +158,7 @@ impl DynamoDbModelClient {
         entity: &E,
     ) -> Result<EntityAndId<I, E>, CreateEntityError>
     where
-        I: EntityId<E> + Clone + Debug,
+        I: EntityId<E>,
         E: Entity<I>,
     {
         log::debug!("Create id: {:?}", new_id);
@@ -217,11 +217,10 @@ impl DynamoDbModelClient {
         }
     }
 
-    pub async fn get<I, E, Q>(&self, id: &Q) -> Result<Option<EntityAndId<I, E>>, GetEntityError>
+    pub async fn get<I, E>(&self, id: &I) -> Result<Option<EntityAndId<I, E>>, GetEntityError>
     where
-        I: EntityId<E> + Clone,
+        I: EntityId<E>,
         E: Entity<I>,
-        Q: EntityId<E> + Debug,
     {
         Ok(match self.get_item_attributes(id).await? {
             Some(entity_attribute_values) => {
@@ -233,14 +232,13 @@ impl DynamoDbModelClient {
         })
     }
 
-    async fn get_item_attributes<I, E, Q>(
+    async fn get_item_attributes<I, E>(
         &self,
-        id: &Q,
+        id: &I,
     ) -> Result<Option<EntityAttributeValues>, GetEntityError>
     where
-        I: EntityId<E> + Clone,
+        I: EntityId<E>,
         E: Entity<I>,
-        Q: EntityId<E> + Debug,
     {
         let (pk_col, pk_val) = id.primary_key().into();
         let (sk_col, sk_val) = id.search_key().into();
@@ -269,14 +267,13 @@ impl DynamoDbModelClient {
         }
     }
 
-    pub async fn batch_get<I, E, Q>(
+    pub async fn batch_get<I, E>(
         &self,
-        ids: &HashSet<Q>,
+        ids: &HashSet<I>,
     ) -> Result<Vec<EntityAndId<I, E>>, GetEntityError>
     where
-        I: EntityId<E> + Clone,
+        I: EntityId<E>,
         E: Entity<I>,
-        Q: EntityId<E> + Debug,
     {
         // TODO: Use an actual DynamoDb batch get instead of multiple, individual gets.
         let requests = ids.into_iter().map(|id| self.get(id)).collect::<Vec<_>>();
@@ -314,13 +311,16 @@ impl DynamoDbModelClient {
         log::debug!("SK col: {:?}", sk_col);
         log::debug!("SK val: {}", request.query.search_key().fq_key());
         log::debug!("Key condition expression: {}", key_condition_expression);
+        let last_entity_id =
+            request.last_entity_id.map(|last_entity_id| I::serialize(&last_entity_id));
         let mut ddb_request = self
             .ddb
             .query()
             .table_name(self.table_name.clone())
             .key_condition_expression(key_condition_expression)
             .expression_attribute_values(":pk", pk_val)
-            .expression_attribute_values(":sk", AttributeValue::S(request.query.search_key().fq_key()));
+            .expression_attribute_values(":sk", AttributeValue::S(request.query.search_key().fq_key()))
+            .set_exclusive_start_key(last_entity_id);
 
         if let Some(index_name) = request.query.index_name() {
             ddb_request = ddb_request.index_name(index_name);
@@ -343,11 +343,17 @@ impl DynamoDbModelClient {
         match ddb_request.send().await {
             Ok(result) => {
                 if result.count == 0 {
-                    Ok(ListEntitiesResponse::new(vec![]))
+                    Ok(ListEntitiesResponse::new(vec![], None))
                 } else {
                     // let last_evaluated_key = result.last_evaluated_key;
                     let items = result.items.unwrap();
                     log::debug!("Found items: {:?}", items);
+                    let last_entity_id =
+                        result.last_evaluated_key
+                            .map(|last_key| {
+                                let parser = DynamoDbQueryResultParser::new(last_key);
+                                I::deserialize(parser).unwrap()
+                            });
 
                     let entities = items
                         .into_iter()
@@ -355,7 +361,7 @@ impl DynamoDbModelClient {
                         // TODO: Need to do something better than pass the version as an argument to deserialize?
                         .map(E::deserialize)
                         .collect::<Result<Vec<_>, _>>()?;
-                    Ok(ListEntitiesResponse::new(entities))
+                    Ok(ListEntitiesResponse::new(entities, last_entity_id))
                 }
             }
             Err(err) => {
@@ -478,8 +484,8 @@ impl DynamoDbModelClient {
 
     pub async fn delete<I, E>(&self, id: &I) -> Result<(), DeleteEntityError>
     where
-        // E: SerializableEntity<E> + DeserializableEntity<I, E>,
-        I: EntityId<E> + Clone,
+        E: Entity<I>,
+        I: EntityId<E>,
     {
         let (pk_col, pk_val) = id.primary_key().into();
         let (sk_col, sk_val) = id.search_key().into();
