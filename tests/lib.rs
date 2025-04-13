@@ -6,8 +6,8 @@ pub mod tests {
     use aws_sdk_dynamodb::types::{
         AttributeValue
     };
-    use std::collections::HashMap;
     use uuid::Uuid;
+    use dynamo_compose::client::ListEntitiesRequest;
 
     const TEST_ENTITY_NAME: &str = "test_entity";
     const TEST_SUB_ENTITY_NAME: &str = "sub_entity";
@@ -42,11 +42,15 @@ pub mod tests {
         fn search_key(&self) -> EntityKey {
             EntityKey::new(TEST_SUB_ENTITY_NAME, self.sub_id.clone(), SEARCH_KEY)
         }
+
+        fn deserialize(parser: &DynamoDbQueryResultParser) -> Result<Self, DynamoDbQueryResultParserError> {
+            Ok(TestEntityId::try_from(parser)?)
+        }
     }
 
-    impl TryFrom<DynamoDbQueryResultParser> for TestEntityId {
+    impl TryFrom<&DynamoDbQueryResultParser> for TestEntityId {
         type Error = DynamoDbQueryResultParserError;
-        fn try_from(parser: DynamoDbQueryResultParser) -> Result<Self, Self::Error> {
+        fn try_from(parser: &DynamoDbQueryResultParser) -> Result<Self, Self::Error> {
             let id = parser.as_entity_key(PRIMARY_KEY, TEST_ENTITY_NAME)?;
             let sub_id = parser.as_entity_key(SEARCH_KEY, TEST_SUB_ENTITY_NAME)?;
             Ok(Self {
@@ -71,7 +75,7 @@ pub mod tests {
         }
 
         fn serialize(entity: &Self) -> EntityAttributeValues {
-            let mut record = HashMap::new();
+            let mut record = EntityAttributeValues::new();
             record.insert(
                 ENTITY_VERSION_KEY.into(),
                 AttributeValue::N((entity.version() + 1).to_string()),
@@ -84,13 +88,12 @@ pub mod tests {
         }
 
         fn deserialize(
-            parser: DynamoDbQueryResultParser,
-        ) -> Result<EntityAndId<TestEntityId, Self>, DynamoDbQueryResultParserError> {
+            parser: &DynamoDbQueryResultParser,
+        ) -> Result<Self, DynamoDbQueryResultParserError> {
             let name = parser.as_s(test_model_keys::NAME)?;
             let version = parser.entity_version()?;
-            let id = parser.try_into()?;
             let test_entity = TestEntity { name, version };
-            Ok(EntityAndId::new(id, test_entity))
+            Ok(test_entity)
         }
     }
 
@@ -227,8 +230,9 @@ pub mod tests {
         let client = setup().await;
         let entity_id = create_id();
         let query = TestSubEntityQuery { id: entity_id.id };
-        match client.list(query).await {
-            Ok(result) => assert_eq!(true, result.is_empty()),
+        let request = ListEntitiesRequest::new(query, None);
+        match client.list(request).await {
+            Ok(result) => assert_eq!(true, result.entities.is_empty()),
             Err(err) => panic!("Failed to query table: {:?}", err),
         }
     }
@@ -243,8 +247,9 @@ pub mod tests {
         create_entity(&client, &entity_id).await;
         let sub_entity = entity_id.new_sub_entity();
         create_entity(&client, &sub_entity).await;
-        match client.list(query).await {
-            Ok(result) => assert_eq!(2, result.len()),
+        let request = ListEntitiesRequest::new(query, None);
+        match client.list(request).await {
+            Ok(result) => assert_eq!(2, result.entities.len()),
             Err(err) => panic!("Failed to query table: {:?}", err),
         }
     }
