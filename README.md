@@ -16,3 +16,9 @@ This crate is a layer on top of the AWS DynamoDb SDK that makes it easier to dea
 Runs both unit and integration tests
 * `localstack start` (in a separate terminal)
 * `AWS_PROFILE=localstack cargo test`
+
+## To Do
+* [Mocks](https://docs.rs/mockall/latest/mockall/#getting-started)
+  * [Example](https://docs.aws.amazon.com/sdk-for-rust/latest/dg/testing.html)
+* [Code Coverage](https://doc.rust-lang.org/rustc/instrument-coverage.html)
+* [Use a specific toolchain](https://rust-lang.github.io/rustup/overrides.html#the-toolchain-file)
