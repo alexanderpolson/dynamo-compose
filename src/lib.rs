@@ -139,19 +139,18 @@ impl Into<(String, AttributeValue)> for EntityKey {
 }
 
 // This can't be used for both single gets and multiple queries because gets don't take an index.
+// TODO: Make this implement TryFrom<DynamoDbQueryResultParser, DynamoDbQueryResultParserError> instead of a specific deserialize method.
+// Since the error isn't part of the trait requirement, I don't think this will work.
+// TODO: Could something similar be done for the serialize bit?
 pub trait EntityId<E>: Clone + Debug
 where E: Entity<Self>
 {
     fn primary_key(&self) -> EntityKey;
     fn search_key(&self) -> EntityKey;
 
-    /// Serialize this EntityId into Dynamo DB AttributeValues for persistence into the database.
-    // TODO: This can probably be eliminated with the use of macros.
-    fn serialize(_: &Self) -> EntityAttributeValues;
-
     /// Deserialize Dynamo DB AttributeValues into an instance of this EntityId.
     fn deserialize(
-        parser: DynamoDbQueryResultParser,
+        parser: &DynamoDbQueryResultParser,
         // This returns the id and entity because it's used for both get and list operations.
     ) -> Result<Self, DynamoDbQueryResultParserError>;
 }
@@ -220,9 +219,8 @@ where
     /// Deserialize Dynamo DB AttributeValues into an instance of this Entity. All implementations
     /// need to read the Entity's version number using DynamoDbQueryResultParser::entity_version().
     fn deserialize(
-        parser: DynamoDbQueryResultParser,
-        // This returns the id and entity because it's used for both get and list operations.
-    ) -> Result<EntityAndId<I, Self>, DynamoDbQueryResultParserError>;
+        parser: &DynamoDbQueryResultParser,
+    ) -> Result<Self, DynamoDbQueryResultParserError>;
 }
 
 #[derive(Debug, Serialize)]
@@ -242,6 +240,13 @@ where
 {
     pub fn new(id: I, entity: E) -> Self {
         Self { id, entity }
+    }
+
+    pub fn deserialize(
+        parser: &DynamoDbQueryResultParser,
+        // This returns the id and entity because it's used for both get and list operations.
+    ) -> Result<Self, DynamoDbQueryResultParserError> {
+        Ok(EntityAndId::new(I::deserialize(parser)?, E::deserialize(parser)?))
     }
 
     // TODO: This should return a reference so calling code can determine if cloning is necessary/desired.

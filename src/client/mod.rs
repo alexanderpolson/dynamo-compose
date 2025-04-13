@@ -163,8 +163,8 @@ impl DynamoDbModelClient {
     {
         log::debug!("Create id: {:?}", new_id);
 
-        let serialized = E::serialize(&entity);
-        log::debug!("Serialized entity: {:?}", serialized);
+        let serialized_entity = E::serialize(&entity);
+        log::debug!("Serialized entity: {:?}", serialized_entity);
         let (pk_col, pk_val) = new_id.primary_key().into();
         let (sk_col, sk_val) = new_id.search_key().into();
         log::debug!("PK: col: {:?}, val: {:?}", pk_col, pk_val);
@@ -176,7 +176,7 @@ impl DynamoDbModelClient {
             .put(
                 Put::builder()
                     .table_name(self.table_name.clone())
-                    .set_item(Some(serialized))
+                    .set_item(Some(serialized_entity))
                     .item(pk_col.clone(), pk_val)
                     .item(sk_col.clone(), sk_val)
                     .condition_expression(format!(
@@ -225,8 +225,11 @@ impl DynamoDbModelClient {
         Ok(match self.get_item_attributes(id).await? {
             Some(entity_attribute_values) => {
                 let result_parser = DynamoDbQueryResultParser::new(entity_attribute_values);
-                // TODO: Need to figure out how to set the version here. Pass it to deserilaize?
-                Some(E::deserialize(result_parser)?)
+                // TODO: Need to figure out how to set the version here. Pass it to deserialize?
+                // TODO: Should it be the Entity or the EntityId?
+                // I rather like it associated with the EntityId, so all of the other attributes
+                // defined are part of the Entity itself, but not sure if that's going to work.
+                Some(EntityAndId::deserialize(&result_parser)?)
             }
             None => None,
         })
@@ -284,18 +287,7 @@ impl DynamoDbModelClient {
             .collect::<Vec<_>>())
     }
 
-    // TODO: Pagination
-    // If user records are something like this:
-    // * pk: user, sk: user:ID
-    // This would need to list users based on something like:
-    // * pk: user, sk: starts with "user:",
-    // With that same user setup, if expenses are setup like:
-    // * pk: expense:ID, sk: expense:ID, owner_id: user:id.
-    // To list expenses for a user, you'd want something like.
-    // * owner_id: user:id, pk: starts with "expense:"
     // TODO: Stream the results instead of returning them all?
-    // TODO: Pass back a "next page" token.
-    // TODO: Allow batch listing? This may add more complexity than it will be worth.
     /// List E records which match the provided query, Q.
     pub async fn list<I, E, Q>(&self, request: ListEntitiesRequest<I, E, Q>) -> Result<ListEntitiesResponse<I, E>, ListEntitiesError>
     where
@@ -304,22 +296,22 @@ impl DynamoDbModelClient {
         Q: EntityQuery<E>,
     {
         let (pk_col, pk_val) = request.query.primary_key().into();
-        let sk_col = request.query.search_key().column_name();
+        let (sk_col, sk_val) = request.query.search_key().into();
         let key_condition_expression = format!("{} = :pk AND begins_with({}, :sk)", pk_col, sk_col);
         log::debug!("PK col: {:?}", pk_col);
         log::debug!("PK val: {:?}", pk_val);
         log::debug!("SK col: {:?}", sk_col);
-        log::debug!("SK val: {}", request.query.search_key().fq_key());
+        log::debug!("SK val: {:?}", sk_val);
         log::debug!("Key condition expression: {}", key_condition_expression);
         let last_entity_id =
-            request.last_entity_id.map(|last_entity_id| I::serialize(&last_entity_id));
+            request.last_entity_id.map(Self::entity_id_attribute_values);
         let mut ddb_request = self
             .ddb
             .query()
             .table_name(self.table_name.clone())
             .key_condition_expression(key_condition_expression)
             .expression_attribute_values(":pk", pk_val)
-            .expression_attribute_values(":sk", AttributeValue::S(request.query.search_key().fq_key()))
+            .expression_attribute_values(":sk", sk_val)
             .set_exclusive_start_key(last_entity_id);
 
         if let Some(index_name) = request.query.index_name() {
@@ -352,14 +344,14 @@ impl DynamoDbModelClient {
                         result.last_evaluated_key
                             .map(|last_key| {
                                 let parser = DynamoDbQueryResultParser::new(last_key);
-                                I::deserialize(parser).unwrap()
+                                I::deserialize(&parser).unwrap()
                             });
 
                     let entities = items
                         .into_iter()
                         .map(DynamoDbQueryResultParser::new)
                         // TODO: Need to do something better than pass the version as an argument to deserialize?
-                        .map(E::deserialize)
+                        .map(|parser| EntityAndId::deserialize(&parser))
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(ListEntitiesResponse::new(entities, last_entity_id))
                 }
@@ -371,6 +363,23 @@ impl DynamoDbModelClient {
                 ))
             }
         }
+    }
+
+    fn entity_id_attribute_values<I, E>(id: I) -> EntityAttributeValues
+    where
+        I: EntityId<E> + Clone + Debug,
+        E: Entity<I>,
+    {
+        let mut attribute_values = EntityAttributeValues::new();
+        let (pk_col, pk_val) = id.primary_key().into();
+        let (sk_col, sk_val) = id.search_key().into();
+        log::debug!("Exclusive entity PK col: {:?}", pk_col);
+        log::debug!("Exclusive entity PK val: {:?}", pk_val);
+        log::debug!("Exclusive entity SK col: {:?}", sk_col);
+        log::debug!("Exclusive entity SK val: {:?}", sk_val);
+        attribute_values.insert(pk_col, pk_val);
+        attribute_values.insert(sk_col, sk_val);
+        attribute_values
     }
 
     // TODO: Update tests to include this.
