@@ -182,6 +182,12 @@ pub trait EntityQuery<E> {
     fn index_name(&self) -> Option<&'static str> {
         None
     }
+    // TODO: Update to allow optional response count minimum.
+    // When filtering, it's possible that no entities will be returned in a page, though a last
+    // evaluated key will be returned. This option would cause queries to be executed until this
+    // minimum count is met, or no more pages exist, which ever comes first.
+    // QueryFilter will need to be replaced with a struct that's defined in this library to capture
+    // both the filter and the new option (and any other future details) described above.
     fn filter(&self) -> Option<QueryFilter> {
         None
     }
