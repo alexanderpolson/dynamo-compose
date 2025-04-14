@@ -518,10 +518,10 @@ impl DynamoDbModelClient {
             .await;
         if let Err(err) = response {
             let service_err = err.into_service_error();
-            if let TransactWriteItemsError::TransactionCanceledException(_) = &service_err {
-                return Err(DeleteEntityError::NoSuchEntity);
+            return if let TransactWriteItemsError::TransactionCanceledException(_) = &service_err {
+                Err(DeleteEntityError::NoSuchEntity)
             } else {
-                return Err(DeleteEntityError::DeleteFailure(service_err).into());
+                Err(DeleteEntityError::DeleteFailure(service_err).into())
             }
         }
         Ok(())
