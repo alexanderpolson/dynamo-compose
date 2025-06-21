@@ -97,6 +97,7 @@ pub mod tests {
         }
     }
 
+    #[derive(Clone, Debug)]
     struct TestSubEntityQuery {
         id: String,
     }

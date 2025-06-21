@@ -36,18 +36,33 @@ pub struct DynamoDbModelClient {
 #[derive(Debug)]
 pub struct ListEntitiesRequest<I, E, Q>
 where
-    I: EntityId<E> + Clone,
+    I: EntityId<E>,
     E: Entity<I>,
     Q: EntityQuery<E>,
 {
     e: PhantomData<E>,
-    query: Q,
-    last_entity_id: Option<I>,
+    pub query: Q,
+    pub last_entity_id: Option<I>,
+}
+
+impl<I, E, Q> Clone for ListEntitiesRequest<I, E, Q>
+where
+    I: EntityId<E>,
+    E: Entity<I>,
+    Q: EntityQuery<E>,
+{
+    fn clone(&self) -> Self {
+        Self {
+            e: PhantomData::default(),
+            query: self.query.clone(),
+            last_entity_id: self.last_entity_id.clone(),
+        }
+    }
 }
 
 impl<I, E, Q> ListEntitiesRequest<I, E, Q>
 where
-    I: EntityId<E> + Clone,
+    I: EntityId<E>,
     E: Entity<I>,
     Q: EntityQuery<E>,
 {
@@ -61,24 +76,28 @@ where
 }
 
 #[derive(Debug)]
-pub struct ListEntitiesResponse<I, E>
+pub struct ListEntitiesResponse<I, E, Q>
 where
     I: EntityId<E> + Clone,
     E: Entity<I>,
+    Q: EntityQuery<E>,
 {
+    pub original_request: ListEntitiesRequest<I, E, Q>,
     pub entities: Vec<EntityAndId<I, E>>,
     pub last_entity_id: Option<I>,
 }
 
-impl<I, E> ListEntitiesResponse<I, E>
+impl<I, E, Q> ListEntitiesResponse<I, E, Q>
 where
     I: EntityId<E> + Clone,
     E: Entity<I>,
+    Q: EntityQuery<E>,
 {
-    pub fn new(entities: Vec<EntityAndId<I, E>>, last_entity_id: Option<I>) -> Self {
+    pub fn new(entities: Vec<EntityAndId<I, E>>, last_entity_id: Option<I>, original_request: ListEntitiesRequest<I, E, Q>) -> Self {
         Self {
             entities,
             last_entity_id,
+            original_request,
         }
     }
 }
@@ -289,12 +308,13 @@ impl DynamoDbModelClient {
 
     // TODO: Stream the results instead of returning them all?
     /// List E records which match the provided query, Q.
-    pub async fn list<I, E, Q>(&self, request: ListEntitiesRequest<I, E, Q>) -> Result<ListEntitiesResponse<I, E>, ListEntitiesError>
+    pub async fn list<I, E, Q>(&self, request: ListEntitiesRequest<I, E, Q>) -> Result<ListEntitiesResponse<I, E, Q>, ListEntitiesError>
     where
         I: EntityId<E> + Clone,
         E: Entity<I>,
         Q: EntityQuery<E>,
     {
+        let original_request = request.clone();
         let (pk_col, pk_val) = request.query.primary_key().into();
         let (sk_col, sk_val) = request.query.search_key().into();
         let key_condition_expression = format!("{} = :pk AND begins_with({}, :sk)", pk_col, sk_col);
@@ -335,7 +355,7 @@ impl DynamoDbModelClient {
         match ddb_request.send().await {
             Ok(result) => {
                 if result.count == 0 {
-                    Ok(ListEntitiesResponse::new(vec![], None))
+                    Ok(ListEntitiesResponse::new(vec![], None, original_request))
                 } else {
                     // let last_evaluated_key = result.last_evaluated_key;
                     let items = result.items.unwrap();
@@ -353,7 +373,7 @@ impl DynamoDbModelClient {
                         // TODO: Need to do something better than pass the version as an argument to deserialize?
                         .map(|parser| EntityAndId::deserialize(&parser))
                         .collect::<Result<Vec<_>, _>>()?;
-                    Ok(ListEntitiesResponse::new(entities, last_entity_id))
+                    Ok(ListEntitiesResponse::new(entities, last_entity_id, original_request))
                 }
             }
             Err(err) => {

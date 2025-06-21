@@ -174,7 +174,7 @@ impl QueryFilter {
     }
 }
 
-pub trait EntityQuery<E> {
+pub trait EntityQuery<E>: Clone + Debug {
     fn primary_key(&self) -> EntityKey;
     // TODO: Make this optional so that multiple, related entity types can be queried at the same time.
     // For example, an ExpenseCategory and its approvers.
