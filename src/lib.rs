@@ -34,7 +34,7 @@ pub const PRIMARY_KEY: &str = "pk";
 pub const SEARCH_KEY: &str = "sk";
 pub const ENTITY_KEY_SEPARATOR: &str = "|";
 pub const ENTITY_VERSION_KEY: &str = "entity_version";
-const ENTITY_KEY_PATTERN: &str = "^([a-z_]+)\\|(.+)";
+const ENTITY_KEY_PATTERN: &str = "^([a-z_]+)\\|(.*)";
 const EXPECTED_ENTITY_KEY_PATTERN_CAPTURE_COUNT: usize = 3;
 pub type EntityAttributeValues = HashMap<String, AttributeValue>;
 
