@@ -1,26 +1,40 @@
+#[cfg(feature = "runtime")]
 pub mod client;
 
-// #[cfg(feature = "testing")]
+#[cfg(all(feature = "testing", feature = "runtime"))]
 pub mod testing;
 
-use aws_sdk_dynamodb::types::AttributeValue;
-use prelude::*;
-use regex::Regex;
+
+#[cfg(feature = "runtime")]
+use client::parser::prelude::*;
+
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt::Debug;
+
+#[cfg(feature = "runtime")]
+use aws_sdk_dynamodb::types::AttributeValue;
+#[cfg(feature = "runtime")]
+use regex::Regex;
+#[cfg(feature = "runtime")]
 use std::sync::OnceLock;
+#[cfg(feature = "runtime")]
 use thiserror::Error;
 
 pub mod prelude {
+    #[cfg(feature = "runtime")]
     pub use super::client::prelude::*;
+
+
     pub use super::Entity;
     pub use super::EntityAndId;
     pub use super::EntityAttributeValues;
     pub use super::EntityId;
     pub use super::EntityKey;
+    #[cfg(feature = "runtime")]
     pub use super::EntityQuery;
     pub use super::EntityVersion;
+    #[cfg(feature = "runtime")]
     pub use super::QueryFilter;
     pub use super::ENTITY_INITIAL_VERSION;
     pub use super::ENTITY_VERSION_KEY;
@@ -34,10 +48,17 @@ pub const PRIMARY_KEY: &str = "pk";
 pub const SEARCH_KEY: &str = "sk";
 pub const ENTITY_KEY_SEPARATOR: &str = "|";
 pub const ENTITY_VERSION_KEY: &str = "entity_version";
-const ENTITY_KEY_PATTERN: &str = "^([a-z_]+)\\|(.*)";
-const EXPECTED_ENTITY_KEY_PATTERN_CAPTURE_COUNT: usize = 3;
-pub type EntityAttributeValues = HashMap<String, AttributeValue>;
 
+#[cfg(feature = "runtime")]
+const ENTITY_KEY_PATTERN: &str = "^([a-z_]+)\\|(.*)";
+#[cfg(feature = "runtime")]
+const EXPECTED_ENTITY_KEY_PATTERN_CAPTURE_COUNT: usize = 3;
+#[cfg(feature = "runtime")]
+pub type EntityAttributeValues = HashMap<String, AttributeValue>;
+#[cfg(not(feature = "runtime"))]
+pub type EntityAttributeValues = HashMap<String, String>; // Simplified type for models-only feature
+
+#[cfg(feature = "runtime")]
 #[derive(Error, Debug)]
 pub enum EntityParseError {
     #[error("The provided String didn't match the entity id pattern.")]
@@ -45,6 +66,17 @@ pub enum EntityParseError {
     #[error("No matches found for entity id.")]
     MatchingError,
     #[error("Unexpected entity type captured.")]
+    EntityTypeMismatch {
+        expected: &'static str,
+        actual: String,
+    },
+}
+
+#[cfg(not(feature = "runtime"))]
+#[derive(Debug)]
+pub enum EntityParseError {
+    PatternMismatch,
+    MatchingError,
     EntityTypeMismatch {
         expected: &'static str,
         actual: String,
@@ -93,11 +125,13 @@ impl EntityKey {
         )
     }
 
+    #[cfg(feature = "runtime")]
     fn entity_key_pattern() -> &'static Regex {
         static INSTANCE: OnceLock<Regex> = OnceLock::new();
         INSTANCE.get_or_init(|| Regex::new(ENTITY_KEY_PATTERN).unwrap())
     }
 
+    #[cfg(feature = "runtime")]
     pub fn from_string<'a>(
         expected_entity_type: &'static str,
         entity_key_str: &String,
@@ -130,11 +164,44 @@ impl EntityKey {
             None => Err(EntityParseError::PatternMismatch),
         }
     }
+
+    #[cfg(not(feature = "runtime"))]
+    pub fn from_string<'a>(
+        expected_entity_type: &'static str,
+        entity_key_str: &String,
+    ) -> Result<String, EntityParseError> {
+        // Simple implementation for models-only feature
+        // Just check if the string starts with the expected entity type and separator
+        let prefix = format!("{}{}", expected_entity_type, ENTITY_KEY_SEPARATOR);
+        if entity_key_str.starts_with(&prefix) {
+            let id = entity_key_str[prefix.len()..].to_string();
+            Ok(id)
+        } else {
+            // Try to extract the entity type for a better error message
+            if let Some(separator_pos) = entity_key_str.find(ENTITY_KEY_SEPARATOR) {
+                let captured_entity_type = entity_key_str[0..separator_pos].to_string();
+                Err(EntityParseError::EntityTypeMismatch {
+                    expected: expected_entity_type,
+                    actual: captured_entity_type,
+                })
+            } else {
+                Err(EntityParseError::PatternMismatch)
+            }
+        }
+    }
 }
 
+#[cfg(feature = "runtime")]
 impl Into<(String, AttributeValue)> for EntityKey {
     fn into(self) -> (String, AttributeValue) {
         (self.column_name.into(), AttributeValue::S(self.fq_key()))
+    }
+}
+
+#[cfg(not(feature = "runtime"))]
+impl Into<(String, String)> for EntityKey {
+    fn into(self) -> (String, String) {
+        (self.column_name.into(), self.fq_key())
     }
 }
 
@@ -148,6 +215,7 @@ where E: Entity<Self>
     fn primary_key(&self) -> EntityKey;
     fn search_key(&self) -> EntityKey;
 
+    #[cfg(feature = "runtime")]
     /// Deserialize Dynamo DB AttributeValues into an instance of this EntityId.
     fn deserialize(
         parser: &DynamoDbQueryResultParser,
@@ -155,12 +223,14 @@ where E: Entity<Self>
     ) -> Result<Self, DynamoDbQueryResultParserError>;
 }
 
+#[cfg(feature = "runtime")]
 #[derive(Debug)]
 pub struct QueryFilter {
     expression: String,
     attribute_values: EntityAttributeValues,
 }
 
+#[cfg(feature = "runtime")]
 impl QueryFilter {
     pub fn new(expression: impl Into<String> + Sized) -> Self {
         Self {
@@ -174,6 +244,8 @@ impl QueryFilter {
     }
 }
 
+
+#[cfg(feature = "runtime")]
 pub trait EntityQuery<E>: Clone + Debug {
     fn primary_key(&self) -> EntityKey;
     // TODO: Make this optional so that multiple, related entity types can be queried at the same time.
@@ -188,12 +260,21 @@ pub trait EntityQuery<E>: Clone + Debug {
     // minimum count is met, or no more pages exist, which ever comes first.
     // QueryFilter will need to be replaced with a struct that's defined in this library to capture
     // both the filter and the new option (and any other future details) described above.
+    #[cfg(feature = "runtime")]
+    fn filter(&self) -> Option<QueryFilter> {
+        None
+    }
+
+    #[cfg(not(feature = "runtime"))]
     fn filter(&self) -> Option<QueryFilter> {
         None
     }
 }
 
+#[cfg(feature = "models")]
 pub type EntityVersion = u16;
+
+#[cfg(feature = "models")]
 pub const ENTITY_INITIAL_VERSION: EntityVersion = 0;
 
 pub trait Entity<I>
@@ -216,12 +297,14 @@ where
     /// is called.
     fn version(&self) -> EntityVersion;
 
+    #[cfg(feature = "runtime")]
     /// Serialize this Entity into Dynamo DB AttributeValues for persistence into the database.
     // TODO: This can probably be eliminated with the use of macros.
     fn serialize(_: &Self) -> EntityAttributeValues {
         EntityAttributeValues::new()
     }
 
+    #[cfg(feature = "runtime")]
     /// Deserialize Dynamo DB AttributeValues into an instance of this Entity. All implementations
     /// need to read the Entity's version number using DynamoDbQueryResultParser::entity_version().
     fn deserialize(
@@ -248,6 +331,7 @@ where
         Self { id, entity }
     }
 
+    #[cfg(feature = "runtime")]
     pub fn deserialize(
         parser: &DynamoDbQueryResultParser,
         // This returns the id and entity because it's used for both get and list operations.
