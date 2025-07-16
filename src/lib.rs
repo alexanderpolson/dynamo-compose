@@ -11,13 +11,14 @@ use client::parser::prelude::*;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::ops::Add;
 #[cfg(feature = "runtime")]
 use aws_sdk_dynamodb::types::AttributeValue;
 #[cfg(feature = "runtime")]
 use regex::Regex;
 #[cfg(feature = "runtime")]
 use std::sync::OnceLock;
+
+#[cfg(feature = "runtime")]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(feature = "runtime")]
 use thiserror::Error;
@@ -65,7 +66,10 @@ pub const ENTITY_VERSION_ATTRIBUTE_NAME: &str = "entity_version";
 pub const ENTITY_TYPE_ATTRIBUTE_NAME: &str = "entity_type";
 pub const TTL_ATTRIBUTE_NAME: &str = "expires_at";
 
+#[cfg(feature = "runtime")]
 pub fn generate_ttl_with_duration(duration: &Duration) -> u64 {
+    use std::ops::Add;
+
     log::debug!("Duration: {:?}", duration);
     let now = SystemTime::now();
     log::debug!("Now: {:?}", now);
