@@ -27,6 +27,8 @@ models = []
 
 # The runtime feature includes all the dependencies needed for actual DynamoDB operations
 runtime = [
+    "models",
+    
     "dep:aws-config",
     "dep:aws-sdk-dynamodb",
     "dep:futures",
