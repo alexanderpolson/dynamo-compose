@@ -300,7 +300,7 @@ pub type EntityVersion = u16;
 #[cfg(feature = "models")]
 pub const ENTITY_INITIAL_VERSION: EntityVersion = 0;
 
-pub trait Entity<I>
+pub trait Entity<I>: Debug
 where
     I: EntityId<Self>,
     Self: Sized,
@@ -378,7 +378,7 @@ where
 
 impl<E, I> From<(I, E)> for EntityAndId<I, E>
 where
-    I: EntityId<E> + Clone,
+    I: EntityId<E>,
     E: Entity<I>,
 {
     fn from(value: (I, E)) -> Self {

@@ -78,7 +78,7 @@ where
 #[derive(Debug)]
 pub struct ListEntitiesResponse<I, E, Q>
 where
-    I: EntityId<E> + Clone,
+    I: EntityId<E>,
     E: Entity<I>,
     Q: EntityQuery<E>,
 {
@@ -89,7 +89,7 @@ where
 
 impl<I, E, Q> ListEntitiesResponse<I, E, Q>
 where
-    I: EntityId<E> + Clone,
+    I: EntityId<E>,
     E: Entity<I>,
     Q: EntityQuery<E>,
 {
@@ -387,7 +387,7 @@ impl DynamoDbModelClient {
 
     fn entity_id_attribute_values<I, E>(id: I) -> EntityAttributeValues
     where
-        I: EntityId<E> + Clone + Debug,
+        I: EntityId<E>,
         E: Entity<I>,
     {
         let mut attribute_values = EntityAttributeValues::new();
@@ -438,11 +438,14 @@ impl DynamoDbModelClient {
         entity: &E,
     ) -> Result<EntityAndId<I, E>, UpdateEntityError>
     where
-        I: EntityId<E> + Clone + Debug,
+        I: EntityId<E>,
         E: Entity<I>,
     {
+        log::debug!("Update id {:?} with record {:?}", id, entity);
         let (pk_col, pk_val) = id.primary_key().into();
         let (sk_col, sk_val) = id.search_key().into();
+        log::debug!("PK: col: {:?}, val: {:?}", pk_col, pk_val);
+        log::debug!("SK: col: {:?}, val: {:?}", sk_col, sk_val);
 
         let serialized = E::serialize(&entity);
         // TODO: If auditable, capture diff between existing and new.
