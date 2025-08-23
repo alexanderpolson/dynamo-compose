@@ -30,20 +30,30 @@ impl DynamoDbQueryResultParser {
         key: &'static str,
         expected_entity_type: &'static str,
     ) -> Result<EntityKey, DynamoDbQueryResultParserError> {
-        let value = self.as_s(key)?;
-        log::debug!(
-            "DynamoDbQueryResultParser::as_entity_key value: {:?}",
-            value
-        );
-        match EntityKey::from_string(expected_entity_type, &value) {
-            Ok(id) => Ok(EntityKey::new(expected_entity_type, id, key)),
-            Err(_) => Err(IncorrectTypeForKey { key }),
+        match self.as_option_entity_key(key, expected_entity_type) {
+            Ok(Some(value)) => Ok(value),
+            Ok(None) => Err(IncorrectTypeForKey { key }),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn as_option_entity_key(
+        &self,
+        key: &'static str,
+        expected_entity_type: &'static str,
+    ) -> Result<Option<EntityKey>, DynamoDbQueryResultParserError> {
+        match self.as_option_s(key)? {
+            Some(value) => match EntityKey::from_string(expected_entity_type, &value) {
+                Ok(id) => Ok(Some(EntityKey::new(expected_entity_type, id, key))),
+                Err(_) => Err(IncorrectTypeForKey { key }),
+            },
+            None => Ok(None)
         }
     }
 
     pub fn as_s(&self, key: &'static str) -> Result<String, DynamoDbQueryResultParserError> {
         match self.as_option_s(key) {
-            Ok(Some(value)) => Ok(value.clone()),
+            Ok(Some(value)) => Ok(value),
             Ok(None) => Err(IncorrectTypeForKey { key }),
             Err(err) => Err(err),
         }
