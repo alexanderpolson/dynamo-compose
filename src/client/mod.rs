@@ -470,6 +470,7 @@ impl DynamoDbModelClient {
             ":original_entity_version".to_string(),
             AttributeValue::N(entity.version().to_string()),
         );
+        log::debug!("Condition expression: {}", condition_expression);
         log::debug!("Update expression: {}", update_expression);
         log::debug!(
             "Update expression attribute values: {:?}",
