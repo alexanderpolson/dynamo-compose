@@ -449,10 +449,6 @@ impl DynamoDbModelClient {
 
         let serialized = E::serialize(&entity);
         // TODO: If auditable, capture diff between existing and new.
-        let update_expression = serialized
-            .iter()
-            .map(|(key, _)| format!("{} = :{}", key, key))
-            .join(", ");
         // The attribute_not_exists part is for backward compatibility, when the entity's version
         // has not yet been stored (i.e. was created before versioning existed). If we delete all
         // data and start from scratch, or entity versions are written for all entities in the DB,
@@ -462,11 +458,23 @@ impl DynamoDbModelClient {
             pk_col, sk_col,
             ENTITY_VERSION_KEY,
         );
-        let mut expression_attribute_values = serialized
+        let update_expression = serialized
+            .iter()
+            .map(|(key, _)| format!("#{} = :{}", key, key))
+            .join(", ");
+
+        // Use expression attribute names to avoid conflicts with DynamoDB reserved words.
+        // https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.ExpressionAttributeNames.html
+        // https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ReservedWords.html
+        let update_expression_attribute_names = serialized
+            .iter()
+            .map(|(key, _)| (format!("#{}", key), key.clone()))
+            .collect::<HashMap<_, _>>();
+        let mut update_expression_attribute_values = serialized
             .into_iter()
             .map(|(key, value)| (format!(":{}", key), value))
             .collect::<HashMap<_, _>>();
-        expression_attribute_values.insert(
+        update_expression_attribute_values.insert(
             ":original_entity_version".to_string(),
             AttributeValue::N(entity.version().to_string()),
         );
@@ -474,14 +482,15 @@ impl DynamoDbModelClient {
         log::debug!("Update expression: {}", update_expression);
         log::debug!(
             "Update expression attribute values: {:?}",
-            expression_attribute_values
+            update_expression_attribute_values
         );
         let update_item = Update::builder()
             .table_name(self.table_name.clone())
             .key(pk_col.clone(), pk_val)
             .key(sk_col.clone(), sk_val)
             .update_expression(format!("SET {}", update_expression))
-            .set_expression_attribute_values(Some(expression_attribute_values))
+            .set_expression_attribute_names(Some(update_expression_attribute_names))
+            .set_expression_attribute_values(Some(update_expression_attribute_values))
             .condition_expression(condition_expression)
             .build()
             .unwrap();
