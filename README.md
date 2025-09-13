@@ -6,9 +6,9 @@ This crate is a layer on top of the AWS DynamoDb SDK that makes it easier to dea
 * Automatic entity versioning, which ensures consistency of writes.
 * Optional change log for each entity.
 * Use of transactions for versioning and change logs
+* Pagination of results.
 
 ## Planned
-* Pagination of results.
 * Batch gets.
 * Macros to make it easier and more concise to define entities.
 

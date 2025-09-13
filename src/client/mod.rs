@@ -26,7 +26,8 @@ use crate::ENTITY_KEY_SEPARATOR;
 const ENTITY_CHANGE_LOG: &str = "change_log";
 const ENTITY_UPDATED_AT: &str = "entity_updated_at";
 
-/// Helper library for dealing with creating and access of entities in DynamoDB
+/// A wrapper for a DynamoDb client that provides more streamlined, entity-based access to data
+/// in DynamoDB tabels.
 pub struct DynamoDbModelClient {
     ddb: Arc<Client>,
     table_name: String,
