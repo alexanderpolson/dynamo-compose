@@ -9,8 +9,10 @@ This crate is a layer on top of the AWS DynamoDb SDK that makes it easier to dea
 * Pagination of results.
 
 ## Planned
-* Batch gets.
 * Macros to make it easier and more concise to define entities.
+* Documentation. The API is not yet stable, so this has been deferred. This will likely be done once macros are implemented.
+  * Examples. Expecially using RDoc to make sure they actually compile.
+* Batch gets.
 
 # Testing
 Runs both unit and integration tests
